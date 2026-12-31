@@ -1,13 +1,18 @@
 -- vim-ledger settings
-vim.api.nvim_create_augroup('vim_ledger', {})
+local ledger_group = vim.api.nvim_create_augroup('vim_ledger', { clear = true })
 vim.api.nvim_create_autocmd({'BufNewFile', 'BufRead'}, {
-  group = 'vim_ledger',
+  group = ledger_group,
   pattern = {'*.ldg', '*.ledger'},
-  command = 'set filetype=ledger | compiler ledger',
+  callback = function()
+    vim.bo.filetype = 'ledger'
+    if vim.fn.findfile('compiler/ledger.vim', vim.o.runtimepath) ~= '' then
+      vim.cmd('compiler ledger')
+    end
+  end,
 })
 
 vim.api.nvim_create_autocmd('FileType', {
-  group = 'vim_ledger',
+  group = ledger_group,
   pattern = 'ledger',
   callback = function()
     -- Map { and } for navigating transactions
@@ -18,7 +23,7 @@ vim.api.nvim_create_autocmd('FileType', {
     vim.opt.ignorecase = true
 
     -- Set colorscheme for ledger files
-    vim.cmd('colorscheme adwaita')
+    pcall(vim.cmd, 'colorscheme adwaita')
 
     -- Set nowrap for ledger files
     vim.opt_local.wrap = false

@@ -19,6 +19,7 @@ vim.cmd('syntax on')
 
 -- included configs
 require('ledger')
+require('providers')
 
 -- Netrw settings
 vim.g.netrw_fastbrowse = 0
@@ -104,21 +105,17 @@ require("lazy").setup({
   -- Treesitter
   {
     "nvim-treesitter/nvim-treesitter",
+    branch = "main",
+    lazy = false,
+    build = ":TSUpdate",
   },
 }, {})
 
 
 -- Mason and LSP configurations
-local lspconfig = require('lspconfig')
-
 require('mason').setup()
 require('mason-lspconfig').setup({
   ensure_installed = { 'bashls', 'pyright', 'yamlls', 'jsonls', 'dockerls' },
-  handlers = {
-    function(server_name)
-      lspconfig[server_name].setup({})
-    end,
-  },
 })
 
 
@@ -149,8 +146,11 @@ cmp.setup({
 })
 
 -- Treesitter configuration
-require('nvim-treesitter.configs').setup({
-  ensure_installed = {
+local treesitter_root = vim.fn.stdpath('data') .. '/site'
+local treesitter_ready = pcall(vim.fn.mkdir, treesitter_root, 'p')
+if treesitter_ready and vim.fn.isdirectory(treesitter_root) == 1 then
+  vim.opt.runtimepath:prepend(treesitter_root)
+  local treesitter_languages = {
     'bash',
     'lua',
     'python',
@@ -161,14 +161,26 @@ require('nvim-treesitter.configs').setup({
     'dockerfile',
     'nix',
     'powershell',
-    -- Add other languages you use
-  },
-  highlight = {
-    enable = true,
-    disable = { 'ledger' },
-    additional_vim_regex_highlighting = false,
-  },
-})
+  }
+  local treesitter = require('nvim-treesitter')
+  if treesitter.setup then
+    treesitter.setup({ install_dir = treesitter_root })
+    treesitter.install(treesitter_languages)
+    vim.api.nvim_create_autocmd('FileType', {
+      pattern = treesitter_languages,
+      callback = function()
+        pcall(vim.treesitter.start)
+      end,
+    })
+  else
+    vim.fn.mkdir(treesitter_root .. '/parser', 'p')
+    require('nvim-treesitter.configs').setup({
+      parser_install_dir = treesitter_root,
+      ensure_installed = treesitter_languages,
+      highlight = { enable = true, disable = { 'ledger' } },
+    })
+  end
+end
 
 require('gitsigns').setup({
   -- Any other config you want...
