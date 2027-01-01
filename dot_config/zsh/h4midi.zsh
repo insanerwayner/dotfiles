@@ -38,7 +38,7 @@ h4midi() (
         [[ $(< $usbid) == 7104:2100 ]] && port+=${port:+$'\n'}hw:${${usbid:h:t}#card},0,0
     done
     if [[ -z $port ]]; then
-        # The virtual port that wayneboard-midi-bridge has linked to the H4's Bluetooth input.
+        # The virtual port that ble-midi-bridge has linked to the H4's Bluetooth input.
         via=WIDI
         port=$(command pw-link -l | awk '
             /^[^ ]/ { head = $0 }
