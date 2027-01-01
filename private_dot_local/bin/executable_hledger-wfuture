@@ -6,6 +6,7 @@ else
 fi
 forecast="
 ~ every Friday  Weekly Weight
-    (Assets:Weight)     -$amt LB
+    Assets:Weight     -$amt LB
+    equity:weight
 "
-echo "$forecast" | hledger -f - -f $LEDGER/weight.ledger print assets -V --forecast="from tomorrow" | ledger -f - reg -H --tail 26
+echo "$forecast" | hledger -f - -f $LEDGER/weight.ledger print assets -V --forecast="from tomorrow" | hledger -f - reg assets:weight

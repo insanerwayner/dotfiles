@@ -1,139 +1,227 @@
 #!/usr/bin/python3
-import subprocess
+"""Reconcile bank balances with pending checking transactions."""
+import argparse
+from collections import Counter
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from itertools import islice
+import json
+import os
+from pathlib import Path
 import re
-import itertools
+import stat
+import subprocess
 import sys
-from termcolor import colored
-from tabulate import tabulate
+import tempfile
 
-def get_balance(account):
-    result = subprocess.run(
-        ["hledger", "bal", account, "-RC", "--format", "%(total)"],
-        stdout=subprocess.PIPE, text=True
-    )
-    balance = result.stdout.strip()
-    balance = re.sub(r'\s*USD\s*|[-]+', '', balance)
-    balance = balance.split('\n')[-1]
-    try:
-        return float(balance)
-    except ValueError as e:
-        print(f"Error converting balance to float: {e}")
-        return 0.0
+CHECK = "Assets:BofTX:Checking"
+SAVE = "Assets:BofTX:Savings"
 
-def get_transactions():
-    result = subprocess.run(
-        ["hledger", "print", "checking", "-P"],
-        stdout=subprocess.PIPE, text=True
-    )
-    output = result.stdout
-    result = subprocess.run(
-        ["hledger", "-f", "-", "reg", "-P", "checking", "-O", "csv", "-e", "tomorrow"],
-        input=output, stdout=subprocess.PIPE, text=True
-    )
-    transactions = result.stdout.strip().split('\n')[1:]
-    transactions = [t.split(',') for t in transactions]
-    transactions = [[re.sub(r'\s*USD\s*', '', f.strip('"')) for f in t] for t in transactions]
-    return transactions
 
-def highlight_differences(possible_combinations):
-    all_trans = set()
-    for combo in possible_combinations:
-        for trans in combo:
-            all_trans.add(tuple(trans))
-    
-    trans_count = {trans: sum(trans in (tuple(c) for c in combo) for combo in possible_combinations) for trans in all_trans}
-    
-    unique_transactions = {trans for trans, count in trans_count.items() if count == 1}
-    return unique_transactions
+def cents(value):
+    value = value.strip()
+    if not re.fullmatch(r'[+-]?\$?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{1,2})?|[+-]?\.[0-9]{1,2}', value):
+        raise ValueError(f"Expected a USD amount with at most two decimal places, got {value!r}")
+    return int(Decimal(value.replace(',', '').replace('$', '')) * 100)
 
-def clear_transactions(combo):
-    for trans in combo:
-        date, description, amount = trans[1], trans[3], float(trans[5])
-        amount_str = f"{amount:.2f}"
-        
-        # Create hledger-edit query without "and"
-        query = f'date:"{date}" desc:"{description}" amt:"{amount_str}"'
-        
-        # Run hledger-edit to retrieve the exact transaction and clear it
-        command = f"VISUAL='sed -i \"s/{date} !/{date} */\"' hledger edit {query}"
-        print(f"Running command: {command}")
-        
-        result = subprocess.run(command, shell=True, capture_output=True, text=True)
-        print(f"Command output: {result.stdout}")
-        print(f"Command error: {result.stderr}")
-        
-    print(colored("Transactions cleared successfully!", "green"))
+
+def usd(n):
+    return f"{'-' if n < 0 else ''}{abs(n)//100:,}.{abs(n)%100:02} USD"
+
+
+def amount(posting):
+    total = 0
+    for a in posting['pamount']:
+        q = a['aquantity']
+        n, remainder = divmod(q['decimalMantissa'] * 100, 10 ** q['decimalPlaces'])
+        if remainder or (n and a['acommodity'] != 'USD'):
+            raise ValueError("Expected whole cents in USD on bank accounts")
+        total += n
+    return total
+
+
+@dataclass(frozen=True)
+class Entry:
+    path: Path
+    line: int
+    day: str
+    description: str
+    value: int
+
+
+def read_journal():
+    raw = subprocess.check_output([
+        'hledger', 'print', 'acct:^Assets:BofTX:(Checking|Savings)$', '-O', 'json'
+    ])
+    balances = {CHECK: 0, SAVE: 0}
+    entries = []
+    today = date.today().isoformat()
+    seen = set()
+    for t in json.loads(raw):
+        pending = 0
+        savings_change = 0
+        future = False
+        for p in t['tpostings']:
+            account = p['paccount']
+            if account not in balances or p['ptype'] != 'RegularPosting':
+                continue
+            seen.add(account)
+            status = p['pstatus'] if p['pstatus'] != 'Unmarked' else t['tstatus']
+            if status == 'Cleared':
+                balances[account] += amount(p)
+            elif status == 'Pending' and account == SAVE and p['pstatus'] == 'Unmarked':
+                savings_change += amount(p)
+            elif status == 'Pending' and account == CHECK:
+                if (p['pdate'] or t['tdate']) > today:
+                    future = True
+                    continue
+                if t['tstatus'] != 'Pending' or p['pstatus'] != 'Unmarked':
+                    raise ValueError("Cannot clear an individually marked checking posting")
+                pending += amount(p)
+        if pending and not future:
+            if savings_change:
+                print(f"Skipping transfer affecting savings on {t['tdate']}. Review manually.", file=sys.stderr)
+                continue
+            pos = t['tsourcepos'][0]
+            entries.append(Entry(Path(pos['sourceName']), pos['sourceLine'],
+                                 t['tdate'], t['tdescription'], pending))
+    if CHECK not in seen:
+        raise ValueError(f"No real postings to {CHECK}")
+    return balances, sorted(entries, key=lambda e: -abs(e.value))
+
+
+def matches(entries, target):
+    """Prune impossible signed sums and cache branches with no solutions."""
+    size = len(entries)
+    low = [0] * (size + 1)
+    high = low.copy()
+    for i in reversed(range(size)):
+        n = entries[i].value
+        low[i] = low[i+1] + min(n, 0)
+        high[i] = high[i+1] + max(n, 0)
+    dead = set()
+    chosen = []
+
+    def visit(i, remaining):
+        if not low[i] <= remaining <= high[i] or (i, remaining) in dead:
+            return False
+        if i == size:
+            yield tuple(chosen)
+            return True
+        chosen.append(entries[i])
+        included = yield from visit(i+1, remaining - entries[i].value)
+        chosen.pop()
+        excluded = yield from visit(i+1, remaining)
+        if not included and not excluded:
+            if len(dead) >= 500_000:
+                raise ValueError("Search too large. Narrow the pending list before retrying.")
+            dead.add((i, remaining))
+        return included or excluded
+
+    yield from visit(0, target)
+
+
+def clear(combo, snapshot):
+    paths = {e.path for e in combo}
+    if len(paths) != 1:
+        raise ValueError("Selection spans multiple journals. Clear manually.")
+    path = paths.pop().resolve(strict=True)
+    original = path.read_bytes()
+    if read_journal() != snapshot:
+        raise ValueError("Journal changed. Run again.")
+    lines = original.splitlines(keepends=True)
+    for e in combo:
+        index = e.line - 1
+        if not 0 <= index < len(lines):
+            raise ValueError("Invalid journal position")
+        pattern = rb'^(' + e.day.encode() + rb'(?:=\S+)?[ \t]+)!(?=\s|$)'
+        lines[index], count = re.subn(pattern, rb'\g<1>*', lines[index])
+        if not count:
+            raise ValueError(f"Expected a pending transaction at {path}:{e.line}")
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        temp = Path(f.name)
+        try:
+            f.writelines(lines)
+            f.flush()
+            os.fsync(f.fileno())
+            temp.chmod(stat.S_IMODE(path.stat().st_mode))
+            if path.read_bytes() != original:
+                raise ValueError("Journal changed. Run again.")
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+
 
 def main():
-    if len(sys.argv) == 2:
-        checking_balance = float(sys.argv[1])
-        savings_balance = float(input("Savings Balance: "))
-    elif len(sys.argv) != 3:
-        checking_balance = float(input("Checking Balance: "))
-        savings_balance = float(input("Savings Balance: "))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('checking', nargs='?', help='bank checking balance')
+    parser.add_argument('savings', nargs='?', help='bank savings balance')
+    parser.add_argument('-c', '--checking', dest='check', help='bank checking balance')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('-s', '--savings', dest='save', help='bank savings balance')
+    group.add_argument('--checking-only', action='store_true', help='skip savings and quicksave adjustment')
+    parser.add_argument('--limit', type=int, default=20, help='maximum matches shown (default 20)')
+    parser.add_argument('--dry-run', action='store_true', help='preview without editing or prompting for selection')
+    parser.add_argument('--select', type=int, metavar='N', help='clear match N without prompting (preview with --dry-run)')
+    args = parser.parse_args()
+    if args.limit < 1 or (args.select is not None and args.select < 1):
+        parser.error('limit and selection must be positive')
+    if args.check is not None and args.checking is not None:
+        parser.error('checking specified twice')
+    if args.savings is not None and (args.save is not None or args.checking_only):
+        parser.error('conflicting savings arguments')
+
+    checking = cents(args.check or args.checking or input('Checking Balance: '))
+    savings = None if args.checking_only else cents(args.save or args.savings or input('Savings Balance: '))
+    snapshot = read_journal()
+    balances, entries = snapshot
+    diff = 0 if savings is None else savings - balances[SAVE]
+    if diff % 25:
+        raise ValueError(f"Savings differs by {usd(diff)}. Check savings first.")
+    if diff:
+        print(f"Assuming a missing quicksave of {usd(diff)}. No transfer will be recorded.")
+    target = checking + diff - balances[CHECK]
+    if not target:
+        print("Checking matches after adjustment." if diff else "Checking reconciled.")
+        return 0
+    print(f"Looking for {usd(target)} across {len(entries)} pending transactions.")
+    results = list(islice(matches(entries, target), args.limit + 1))
+    if not results:
+        print("No matching transactions.")
+        return 1
+    if len(results) > args.limit:
+        print(f"Showing first {args.limit} matches. Increase --limit for more.")
+        results.pop()
+    counts = Counter(e for combo in results for e in combo)
+    if len(results) > 1:
+        print("+ appears in only one displayed match")
+    for number, combo in enumerate(results, 1):
+        print(f"Match {number}")
+        for e in combo:
+            marker = '+' if len(results) > 1 and counts[e] == 1 else ' '
+            print(f"{marker} {e.day} {usd(e.value):>16}  {e.description}  ({e.path.name}:{e.line})")
+    choice = args.select
+    if choice is None:
+        if args.dry_run:
+            return 0
+        answer = input("Match to clear [Enter to cancel]: ").strip()
+        if not answer:
+            return 0
+        choice = int(answer)
+    if not 1 <= choice <= len(results):
+        raise ValueError("Invalid match number")
+    combo = results[choice-1]
+    if args.dry_run:
+        print(f"Would clear match {choice}.")
     else:
-        checking_balance = float(sys.argv[1])
-        savings_balance = float(sys.argv[2])
+        clear(combo, snapshot)
+        print(f"Cleared {len(combo)} transaction(s) in {combo[0].path}.")
+    return 0
 
-    ledgbal = get_balance("checking")
-    sledgbal = get_balance("Assets:BofTX:Savings")
 
-    sdiff = round(savings_balance - sledgbal, 2)
-    if sdiff != 0:
-        if sdiff % 0.25 == 0:
-            print(colored(f"Possible quicksave entries missing in the amount of {sdiff:.2f} USD.\n", "yellow"))
-            checking_balance += sdiff
-        else:
-            print(f"Savings balance is off by {sdiff} USD")
-            return
-
-    total = round(ledgbal - checking_balance, 2)
-    if total == 0:
-        print(colored("Balance is Reconciled", "green"))
-        return
-    elif total < 0:
-        print("Enter bank balance")
-        return
-
-    transactions = get_transactions()
-    if not transactions:
-        print(colored("No matching transactions", "red"))
-        return
-
-    filtered_transactions = [trans for trans in transactions if abs(float(trans[5])) <= abs(total)]
-
-    possible_combinations = []
-    for i in range(1, len(filtered_transactions) + 1):
-        for combo in itertools.combinations(filtered_transactions, i):
-            trans_sum = round(sum(float(c[5]) for c in combo), 2)
-            if trans_sum == -abs(total):
-                possible_combinations.append(combo)
-    
-    if possible_combinations:
-        unique_transactions = highlight_differences(possible_combinations)
-        
-        for index, combo in enumerate(possible_combinations, start=1):
-            headers = [colored("Date", "cyan"), colored("Description", "cyan"), colored("Amount", "cyan")]
-            table_data = []
-            for trans in combo:
-                amount = colored(f"{float(trans[5]):.2f} USD", "red" if float(trans[5]) < 0 else "green")
-                if tuple(trans) in unique_transactions:
-                    row = [colored(trans[1], "yellow"), colored(trans[3], "yellow"), colored(amount, "yellow")]
-                else:
-                    row = [trans[1], trans[3], amount]
-                table_data.append(row)
-            table = tabulate(table_data, headers, tablefmt="fancy_grid")
-            print(colored(f"Possibly Cleared Combination {index}:", "yellow"))
-            print(table)
-
-        choice = int(input("Enter the number of the combination to clear: "))
-        if 1 <= choice <= len(possible_combinations):
-            clear_transactions(possible_combinations[choice - 1])
-        else:
-            print(colored("Invalid choice. No transactions cleared.", "red"))
-    else:
-        print(colored("No matching transactions", "red"))
-
-if __name__ == "__main__":
-    main()
-
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (ValueError, OSError, subprocess.CalledProcessError, EOFError, KeyboardInterrupt, RecursionError) as exc:
+        sys.exit(f"Stopped: {exc or 'cancelled'}")
