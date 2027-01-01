@@ -1,0 +1,40 @@
+#!/bin/sh
+# After a clock change, move pending recurring tasks that are an hour off back to midnight.
+# Each task is fixed on its own (recurrence.confirmation:no), so correct siblings are not shifted.
+for task in $(task +CHILD _ids)
+do
+	#Get only the Due date line and not modification lines
+        wrongduedate=$(task "$task" info | grep -E '(^Due.*23:00:00$|^Due.*01:00:00$)' | awk '{print $2, $3}')
+        wrongwaitdate=$(task "$task" info | grep -E '(^Waiting until.*23:00:00$|^Waiting until.*01:00:00$)' | awk '{print $3, $4}')
+	#Only modify if task due contains 23:00:00 or 01:00:00
+	if [ -n "$wrongduedate" ]; then 
+                case "$wrongduedate" in
+                    *01:00:00 ) 
+                                #correctduedate=$(date -d "$wrongduedate" +%F)
+                                echo "Correcting Due Date for task $task: Back One Hour"
+                                task "$task" rc.confirmation:no rc.recurrence.confirmation:no modify due:due-1h
+                                ;;
+
+                    *23:00:00 ) 
+                                #correctduedate=$(date -d "$wrongduedate + 1 day" +%F)
+                                echo "Correcting Due Date for task $task: Up One Hour"
+                                task "$task" rc.confirmation:no rc.recurrence.confirmation:no modify due:due+1h
+                                ;;
+                esac
+        fi
+	if [ -n "$wrongwaitdate" ]; then 
+                case "$wrongwaitdate" in
+                    *01:00:00 )
+                                #correctwaitdate=$(date -d "$wrongwaitdate" +%F)
+                                echo "Correcting Wait Date for task $task: Back One Hour"
+                                task "$task" rc.confirmation:no rc.recurrence.confirmation:no modify wait:wait-1h
+                                ;;
+
+                    *23:00:00 )
+                                #correctwaitdate=$(date -d "$wrongwaitdate + 1 day" +%F)
+                                echo "Correcting Wait Date for task $task: Up One Hour"
+                                task "$task" rc.confirmation:no rc.recurrence.confirmation:no modify wait:wait+1h
+                                ;;
+                esac
+	fi
+done
