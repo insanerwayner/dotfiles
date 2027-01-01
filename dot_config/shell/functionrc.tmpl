@@ -98,6 +98,7 @@ lgrep()
     fi
     }
 
+{{ if eq .chezmoi.hostname "waynemini" -}}
 borg-find() (
     if (( $# != 2 )); then
         printf 'Usage: borg-find REPOSITORY FILENAME_FRAGMENT\n' >&2
@@ -119,3 +120,4 @@ borg-find() (
             sed "s|^|$archive: |"
     done < <(borg list --short "$repo")
 )
+{{ end -}}
