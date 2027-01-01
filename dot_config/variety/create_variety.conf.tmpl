@@ -5,7 +5,7 @@ change_on_start = False
 change_enabled = True
 
 # change_interval = <interval in seconds - not less than 5>
-change_interval = 86400
+change_interval = 3600
 
 # safe_mode = <True or False>
 safe_mode = False
@@ -138,7 +138,7 @@ clock_date_font = agave Nerd Font Mono Bold Italic 30
 # A tutorial on "annotating" with ImageMagick that you may use as a reference: http://www.imagemagick.org/Usage/annotating/
 # You can get a very uniquely looking clock with some of the more advanced techniques (e.g. circle-shaped text, interesting colors and shading, etc....).
 
-clock_filter = "-density 100 -font `fc-match -f '%{file[0]}' '%CLOCK_FONT_NAME'` -pointsize %CLOCK_FONT_SIZE -gravity SouthEast -fill '#00000044' -annotate 0x0+[%HOFFSET+58]+[%VOFFSET+108] '%H:%M' -fill white -annotate 0x0+[%HOFFSET+60]+[%VOFFSET+110] '%H:%M' -font `fc-match -f '%{file[0]}' '%DATE_FONT_NAME'` -pointsize %DATE_FONT_SIZE -fill '#00000044' -annotate 0x0+[%HOFFSET+58]+[%VOFFSET+58] '%A, %B %d' -fill white -annotate 0x0+[%HOFFSET+60]+[%VOFFSET+60] '%A, %B %d'"
+clock_filter = "-density 100 -font '%CLOCK_FONT_FILE' -pointsize %CLOCK_FONT_SIZE -gravity SouthEast -fill '#00000044' -annotate 0x0+[%HOFFSET+58]+[%VOFFSET+108] '%H:%M' -fill white -annotate 0x0+[%HOFFSET+60]+[%VOFFSET+110] '%H:%M' -font '%DATE_FONT_FILE' -pointsize %DATE_FONT_SIZE -fill '#00000044' -annotate 0x0+[%HOFFSET+58]+[%VOFFSET+58] '%A, %B %d' -fill white -annotate 0x0+[%HOFFSET+60]+[%VOFFSET+60] '%A, %B %d'"
 
 # Quotes settings
 # quotes_enabled = <True or False>
@@ -193,6 +193,9 @@ get_wallpaper_script = ~/.config/variety/scripts/get_wallpaper
 wallhaven_api_key = {{ gopass "wallhaven-api" }}
 wallpaper_auto_rotate = True
 wallpaper_display_mode = smart
+name_regex_enabled = False
+name_regex = .*
+change_lock_screen = False
 
 # List of sources
 # Each source is srcX = <enabled or not|source type - one of image, folder, desktoppr, apod, flickr, wn|location>
@@ -201,9 +204,9 @@ wallpaper_display_mode = smart
 # BE CAREFUL: all keys below (src1, src2, etc.) MUST be different
 [sources]
 src1 = True|favorites|The Favorites folder
-src2 = False|fetched|The Fetched folder
+src2 = True|fetched|The Fetched folder
 src3 = True|folder|/usr/share/backgrounds
-src4 = True|bing|Bing Photo of the Day
+src4 = False|bing|Bing Photo of the Day
 src5 = True|unsplash|High-resolution photos from Unsplash.com
 src6 = False|apod|NASA's Astronomy Picture of the Day
 src7 = True|reddit|https://www.reddit.com/r/wallpapers

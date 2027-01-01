@@ -4,7 +4,7 @@ import = [
 ]
 
 [font]
-size = 22.0
+size = {{ if eq .chezmoi.hostname "waynemini" }}18.0{{ else }}22.0{{ end }}
 
 [font.normal]
 family = "JetBrains Mono Thin"
@@ -17,7 +17,7 @@ hide_when_typing = false
 [window]
 decorations = "none"
 dynamic_padding = false
-opacity = 0.9
+opacity = {{ if eq .chezmoi.hostname "waynemini" }}1{{ else }}0.9{{ end }}
 blur = true
 startup_mode = "Maximized"
 
