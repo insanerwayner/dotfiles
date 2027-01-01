@@ -99,13 +99,13 @@ lgrep()
     }
 
 borg-find() (
-    if (( $# != 1 )); then
+    if (( $# != 2 )); then
         printf 'Usage: borg-find REPOSITORY FILENAME_FRAGMENT\n' >&2
         exit 2
     fi
 
-    local repo='/mnt/backup/backup-waynemini-wayne'
-    local fragment=$1
+    local repo=$1
+    local fragment=$2
     local archive
 
     trap '
