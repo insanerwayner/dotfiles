@@ -1,0 +1,317 @@
+#!/usr/bin/env bash
+
+#------------------------------------------------------------------------------
+# hledger-migrate: Automate closing and reopening of real and virtual accounts
+#
+# Changes in this version:
+#   1. If the user does not specify a ledger file AND $LEDGER_FILE is set, use it.
+#   2. If no closing year is given, default to the prior calendar year
+#      (i.e., $(date +%Y) - 1).
+#   3. Adds a --help option to display usage information.
+#   4. DEFAULT: Output to STDOUT instead of creating a file.
+#      If user wants a file, they must specify --file.
+#------------------------------------------------------------------------------
+
+set -euo pipefail
+
+#------------------------------------------------------------------------------
+# Usage information
+#------------------------------------------------------------------------------
+usage() {
+cat <<EOF
+Usage:
+  $0 [<ledger-file>] [<closing-year>] [--close | --open] [--file] [--help]
+
+Arguments:
+  <ledger-file>   (Optional) The hledger file to process. If omitted, the script
+                  uses the \$LEDGER_FILE environment variable, if set.
+
+  <closing-year>  (Optional) The year to close. Example: "2023" will close on
+                  2023-12-31 and open on 2024-01-01 if requested.
+                  If no closing year is provided, the script defaults to the
+                  previous calendar year (i.e., \$(date +%Y) - 1).
+
+Options:
+  --close         Generate only closing transactions.
+  --open          Generate only opening transactions.
+  --file          Write results to <ledger>.ledger-migrated instead of stdout.
+  --help          Show this help message and exit.
+
+Description:
+  This script automates year-end transitions for hledger files by generating
+  closing and opening transactions for both real and virtual accounts:
+    - Closing transactions: Zero out balances at the end of the CLOSING_YEAR
+      (inverting the sign for virtual accounts).
+    - Opening transactions: Reintroduce those balances at the start of
+      the following year, keeping the sign for virtual accounts.
+
+Examples:
+  # Use \$LEDGER_FILE environment variable for ledger, close the default prior year:
+  export LEDGER_FILE="myaccounts.ledger"
+  $0
+
+  # Use \$LEDGER_FILE env var, close a specific year (outputs to stdout by default):
+  $0 2023
+
+  # Provide ledger file, let script assume prior year, then write to file:
+  $0 other.ledger --file
+
+  # Provide both ledger file and year, generate only closing transactions:
+  $0 other.ledger 2023 --close
+
+EOF
+exit 0
+}
+
+#------------------------------------------------------------------------------
+# 1. Check for --help or zero arguments
+#------------------------------------------------------------------------------
+
+if [[ $# -gt 0 && "$1" == "--help" ]]; then
+  usage
+fi
+
+# If zero arguments, we rely on environment variable for ledger and the prior year.
+# That might be fine as long as $LEDGER_FILE is set, so we won't exit early here.
+
+#------------------------------------------------------------------------------
+# 2. Parse potential ledger file and closing year
+#------------------------------------------------------------------------------
+
+USER_LEDGER_FILE=""
+CLOSING_YEAR=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    # Recognize and break out optional flags for later
+    --close|--open|--file|--help)
+      # We'll handle these in a second pass, so break here
+      break
+      ;;
+    *)
+      # Otherwise, it's either a ledger-file or a closing-year
+      if [[ "$1" =~ ^[0-9]{4}$ ]]; then
+        # It's a year
+        CLOSING_YEAR="$1"
+      else
+        # It's presumably a ledger file
+        if [[ -z "$USER_LEDGER_FILE" ]]; then
+          USER_LEDGER_FILE="$1"
+        else
+          # If we already have a USER_LEDGER_FILE, then this might be a year (or invalid)
+          if [[ "$1" =~ ^[0-9]{4}$ ]]; then
+            CLOSING_YEAR="$1"
+          else
+            echo "Error: '$1' doesn't look like a year (YYYY) and we already have a ledger file."
+            usage
+          fi
+        fi
+      fi
+      ;;
+  esac
+  shift
+done
+
+# If no ledger file was provided, try to use $LEDGER_FILE from env
+if [[ -z "$USER_LEDGER_FILE" ]]; then
+  if [[ -z "${LEDGER_FILE:-}" ]]; then
+    echo "No ledger file specified and \$LEDGER_FILE is not set."
+    echo "Try:  $0 <ledger-file> [year] or set \$LEDGER_FILE"
+    exit 1
+  fi
+  USER_LEDGER_FILE="$LEDGER_FILE"
+fi
+
+# If no closing year is given, assume the previous calendar year
+if [[ -z "$CLOSING_YEAR" ]]; then
+  CLOSING_YEAR=$(( $(date +%Y) - 1 ))
+fi
+
+#------------------------------------------------------------------------------
+# 3. Parse leftover flags: --close, --open, --file
+#------------------------------------------------------------------------------
+
+MODE="both"
+OUTPUT_TO_FILE=false  # default is stdout now
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --close)
+      MODE="close"
+      ;;
+    --open)
+      MODE="open"
+      ;;
+    --file)
+      OUTPUT_TO_FILE=true
+      ;;
+    --help)
+      usage
+      ;;
+    *)
+      echo "Unknown option or argument: '$1'"
+      usage
+      ;;
+  esac
+  shift
+done
+
+#------------------------------------------------------------------------------
+# Final definitions
+#------------------------------------------------------------------------------
+
+LEDGER_FILE="$USER_LEDGER_FILE"
+OPENING_YEAR=$(( CLOSING_YEAR + 1 ))
+LAST_DAY="${CLOSING_YEAR}-12-31"
+FIRST_DAY="${OPENING_YEAR}-01-01"
+NEW_FILE="${LEDGER_FILE%.ledger}-migrated.ledger"
+
+# Temporary files
+BAL_CSV_TEMP="$(mktemp)"
+CLOSE_REAL_TEMP="$(mktemp)"
+OPEN_REAL_TEMP="$(mktemp)"
+
+#------------------------------------------------------------------------------
+# Generate CSV for virtual accounts if doing close/open
+#------------------------------------------------------------------------------
+
+if [[ "$MODE" == "close" || "$MODE" == "open" || "$MODE" == "both" ]]; then
+  hledger bal -f "$LEDGER_FILE" real:0 -p "$CLOSING_YEAR" --auto --no-total -O csv > "$BAL_CSV_TEMP"
+fi
+
+#------------------------------------------------------------------------------
+# Virtual closures/openings
+#------------------------------------------------------------------------------
+
+generate_virtual_closures() {
+  local date="$1"
+  local csv_file="$2"
+
+  awk -F',' -v date="$date" '
+    BEGIN {
+      print date " closing virtual balances"
+    }
+    NR > 1 && $1 != "\"total\"" {
+      gsub(/"/, "", $1);  # Remove quotes
+      gsub(/"/, "", $2);
+      amount = $2;
+      # Invert amount (flip sign) for closures
+      if (amount ~ /^-/) {
+        amount = substr(amount, 2);
+      } else {
+        amount = "-" amount;
+      }
+      printf("    [%s]%*s%s\n", $1, 40 - length($1), "", amount);
+    }
+  ' "$csv_file"
+}
+
+generate_virtual_openings() {
+  local date="$1"
+  local csv_file="$2"
+
+  awk -F',' -v date="$date" '
+    BEGIN {
+      print date " opening virtual balances"
+    }
+    NR > 1 && $1 != "\"total\"" {
+      gsub(/"/, "", $1);
+      gsub(/"/, "", $2);
+      amount = $2;  # Keep as-is for openings
+      printf("    [%s]%*s%s\n", $1, 40 - length($1), "", amount);
+    }
+  ' "$csv_file"
+}
+
+#------------------------------------------------------------------------------
+# Real closures/openings
+#------------------------------------------------------------------------------
+
+generate_real_closures() {
+  local ledger_file="$1"
+  local date="$2"
+  local year="$3"
+  local output_file="$4"
+
+  hledger close -f "$ledger_file" \
+    --close real:1 \
+    --close-desc="closing real balances" \
+    --today="$date" \
+    -p "$year" \
+    > "$output_file"
+}
+
+generate_real_openings() {
+  local ledger_file="$1"
+  local date="$2"
+  local year="$3"
+  local output_file="$4"
+
+  hledger close -f "$ledger_file" \
+    --open real:1 \
+    --open-desc="opening real balances" \
+    --today="$date" \
+    -p "$year" \
+    > "$output_file"
+}
+
+#------------------------------------------------------------------------------
+# Perform the requested operations
+#------------------------------------------------------------------------------
+
+if [[ "$MODE" == "close" || "$MODE" == "both" ]]; then
+  VIRTUAL_CLOSURES="$(generate_virtual_closures "$LAST_DAY" "$BAL_CSV_TEMP")"
+  generate_real_closures "$LEDGER_FILE" "$LAST_DAY" "$CLOSING_YEAR" "$CLOSE_REAL_TEMP"
+fi
+
+if [[ "$MODE" == "open" || "$MODE" == "both" ]]; then
+  VIRTUAL_OPENINGS="$(generate_virtual_openings "$FIRST_DAY" "$BAL_CSV_TEMP")"
+  generate_real_openings "$LEDGER_FILE" "$FIRST_DAY" "$CLOSING_YEAR" "$OPEN_REAL_TEMP"
+fi
+
+#------------------------------------------------------------------------------
+# Assemble the final ledger
+#------------------------------------------------------------------------------
+
+{
+  echo "; Migrated ledger file generated by hledger-migrate"
+  
+  # Virtual and real closures
+  if [[ "$MODE" == "close" || "$MODE" == "both" ]]; then
+    echo
+    echo "; Virtual account closures"
+    echo "$VIRTUAL_CLOSURES"
+    echo
+    echo "; Real account closures"
+    cat "$CLOSE_REAL_TEMP"
+  fi
+
+  # Real and virtual openings
+  if [[ "$MODE" == "open" || "$MODE" == "both" ]]; then
+    echo
+    echo "; Real account openings"
+    cat "$OPEN_REAL_TEMP"
+    echo
+    echo "; Virtual account openings"
+    echo "$VIRTUAL_OPENINGS"
+  fi
+
+} > "$NEW_FILE"
+
+#------------------------------------------------------------------------------
+# Output to stdout (default) or a file if --file is set
+#------------------------------------------------------------------------------
+
+if [[ "$OUTPUT_TO_FILE" == false ]]; then
+  cat "$NEW_FILE"
+  rm -f "$NEW_FILE"
+else
+  echo "Migrated ledger file created: $NEW_FILE"
+fi
+
+#------------------------------------------------------------------------------
+# Cleanup
+#------------------------------------------------------------------------------
+rm -f "$BAL_CSV_TEMP" "$CLOSE_REAL_TEMP" "$OPEN_REAL_TEMP"
+
+

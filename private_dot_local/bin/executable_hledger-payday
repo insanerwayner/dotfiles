@@ -14,9 +14,11 @@ case "${1#[-+]}" in
         ;;
 esac
 
-days_since=$(( ( $(date +%s) - $(date -d "$anchor_date" +%s) ) / 86400 ))
+# Compare calendar dates at UTC midnight so DST cannot shorten a day.
+today=$(date +%F)
+days_since=$(( ( $(date -u -d "$today" +%s) - $(date -u -d "$anchor_date" +%s) ) / 86400 ))
 
-offset=$(( days_since % 14 ))
+offset=$(( (days_since % 14 + 14) % 14 ))
 
 if [ "$offset" -eq 0 ]; then
     # That means TODAY is exactly a payday, next payday is 14 days away
@@ -26,7 +28,7 @@ else
     days_until_next=$(( 14 - offset ))
 fi
 
-base_payday=$(date -d "+$days_until_next days" +%F)
+base_payday=$(date -d "$today +$days_until_next days" +%F)
 days_ahead=$(( depth * 14 ))
 payday=$(date -d "$base_payday +$days_ahead days" +%F)
 

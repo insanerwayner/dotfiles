@@ -1,0 +1,179 @@
+#!/bin/bash
+# This script finds transactions to clear in your hledger files
+# based on the checking and savings balances provided.
+
+###########################
+# 1. Get Balances
+###########################
+if [ -z "$1" ]; then
+    read -rp "Checking Balance: " bankbal
+else
+    bankbal="$1"
+fi
+
+if [ -z "$2" ]; then
+    read -rp "Savings Balance: " savbal
+else
+    savbal="$2"
+fi
+
+printf "\n"
+
+###########################
+# 2. Define Colors
+###########################
+green=$(tput setaf 2)
+red=$(tput setaf 1)
+yellow=$(tput setaf 3)
+normal=$(tput sgr0)
+
+###########################
+# 3. Get Ledger Balances
+###########################
+ledgbal=$(hledger bal checking -RC --format "%(total)" | tail -n1 | sed 's/ USD//g' | xargs)
+sledgbal=$(hledger bal Assets:BofTX:Savings -RC --format "%(total)" | tail -n1 | sed 's/ USD//g' | xargs)
+
+###########################
+# 4. Adjust for Savings Difference
+###########################
+sdiff=$(echo "scale=10; $savbal - $sledgbal" | bc -l)
+sdiff_result=$(echo "$sdiff != 0" | bc -l | xargs)
+if [ "$sdiff_result" -ne 0 ]; then
+    multiple_result=$(echo "scale=10; ($sdiff * 100) % 25" | bc -l | xargs)
+    if [ "$multiple_result" -eq 0 ]; then
+        printf "%s\n" "${yellow}Possible quicksave entries missing in the amount of $sdiff USD.${normal}" \
+                           "Proceeding with this assumption.${normal}"
+        printf "\n"
+        bankbal=$(echo "scale=10; $bankbal + $sdiff" | bc -l)
+    else
+        printf "%s\n" "${red}Savings balance is off by $sdiff USD.${normal}"
+        exit 1
+    fi
+fi
+
+###########################
+# 5. Calculate Total Difference
+###########################
+total=$(echo "scale=10; $ledgbal - $bankbal" | bc -l)
+total_eq_result=$(echo "$total == 0" | bc -l | xargs)
+if [ "$total_eq_result" -eq 1 ]; then
+    printf "%s\n" "${green}Balance is Reconciled.${normal}"
+    exit 0
+fi
+
+total_lt_result=$(echo "$total < 0" | bc -l | xargs)
+if [ "$total_lt_result" -eq 1 ]; then
+    printf "%s\n" "${red}Error: Bank balance exceeds ledger balance.${normal}"
+    exit 1
+fi
+
+printf "Total Diff: %s USD\n\n" "$total"
+
+###########################
+# 6. Retrieve Transactions
+###########################
+# Extract transactions as CSV: date,description,account,price.
+mapfile -t amounts < <(
+  hledger print checking -P | \
+  hledger -f - reg -P not:checking amt:"<=0$total" -O csv -e tomorrow | \
+  awk -F, 'NR > 1 {gsub(/ USD/, ""); print $2","$4","$5","$(NF-1)}'
+)
+
+trans_count=${#amounts[@]}
+if [ "$trans_count" -eq 0 ]; then
+    printf "%s\n" "${red}No matching transactions found.${normal}"
+    exit 1
+fi
+
+###########################
+# 7. Helper: Sanitize Number
+###########################
+sanitize_number() {
+    local input
+    input=$(echo "$1" | xargs | tr -d ',')
+    if [ -z "$input" ]; then
+        echo "0"
+    elif [[ $input =~ ^\.[0-9]+$ ]]; then
+        echo "0$input"
+    else
+        echo "$input"
+    fi
+}
+
+###########################
+# 8. Pattern Matching Function
+###########################
+get_pattern() {
+    local pattern_decimal="$1"
+    local binary
+    binary=$(echo "obase=2; $pattern_decimal" | bc)
+    local binary_len=${#binary}
+    if (( binary_len < trans_count )); then
+        local pad
+        pad=$(printf "%0.s0" $(seq 1 $((trans_count - binary_len))))
+        binary="${pad}${binary}"
+    fi
+
+    local selected_prices=()
+    local selected_dates=()
+    local selected_descs=()
+    local selected_accounts=()
+
+    for (( i=0; i<trans_count; i++ )); do
+        if [ "${binary:$i:1}" == "1" ]; then
+            IFS=',' read -r date desc account price <<< "${amounts[i]}"
+            # Remove all double quotes from the CSV fields.
+            date=$(echo "$date" | tr -d '"')
+            desc=$(echo "$desc" | tr -d '"')
+            account=$(echo "$account" | tr -d '"')
+            price=$(echo "$price" | tr -d '"')
+            selected_dates+=("$date")
+            selected_descs+=("$desc")
+            selected_accounts+=("$account")
+            selected_prices+=("$price")
+        fi
+    done
+
+    local sum=0
+    for price in "${selected_prices[@]}"; do
+        price=$(sanitize_number "$price")
+        sum=$(echo "scale=10; $sum + $price" | bc -l)
+    done
+
+    # Debug prints.
+    local diff
+    diff=$(echo "scale=10; $sum - $total" | bc -l | xargs)
+
+    # Tolerance check.
+    local abs_diff
+    abs_diff=$(echo "$diff" | sed 's/^-//')
+    local tol=0.001
+    local cmp
+    cmp=$(echo "$abs_diff < $tol" | bc -l | xargs)
+    if [ "$cmp" -eq 1 ]; then
+        echo "Possibly Cleared:"
+        echo "-----------------"
+        for idx in "${!selected_prices[@]}"; do
+            local price
+            price=$(sanitize_number "${selected_prices[$idx]}")
+            hledger reg -P "${selected_accounts[$idx]}" amt:"$price" desc:"${selected_descs[$idx]}" -p "${selected_dates[$idx]}"
+        done
+        echo ""
+        match_found=1
+    fi
+}
+
+###########################
+# 9. Iterate Over All Patterns
+###########################
+max=$(echo "2^$trans_count - 1" | bc)
+match_found=0
+
+for pattern in $(seq 1 "$max"); do
+    get_pattern "$pattern"
+done
+
+if [ "$match_found" -eq 0 ]; then
+    printf "%s\n" "${red}No matching transactions found.${normal}"
+fi
+

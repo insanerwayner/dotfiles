@@ -1,11 +1,30 @@
 #!/usr/bin/env bash
+usage() {
+    echo "Usage: hledger-paybills [--faketime DATE | DATE]"
+    echo "DATE can be YYYY-MM-DD, yesterday, or 'last Friday'."
+}
+
+case "${1-}" in
+    -h|--help) usage; exit 0 ;;
+    --faketime) shift; if (( $# == 0 )); then usage >&2; exit 2; fi ;;
+    --faketime=*) set -- "${1#*=}" "${@:2}" ;;
+esac
+if (( $# )); then
+    if (( $# != 1 )) || [[ -z $1 || $1 == -* ]]; then
+        usage >&2
+        exit 2
+    fi
+    exec faketime "$1" "$0"
+fi
+
 tags=(paycheck savings bill credit autopay payperiod)
-today=$(date "+%Y-%m-%d")
+today=$(date +%F) || exit 1
+next_payday=$(hledger-payday) || exit 1
 
 function get_trans()
     {
     tag=$1
-    hledger -f "$LEDGER/budget.ledger" print --forecast="until $(hledger-payday)" tag:"$tag"
+    hledger -f "$LEDGER/budget.ledger" print --forecast="$today..$next_payday" tag:"$tag"
     }
 
 function pay_credit()
