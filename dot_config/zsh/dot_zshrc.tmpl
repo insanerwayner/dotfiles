@@ -10,6 +10,7 @@ stty stop undef		# Disable ctrl-s to freeze terminal.
 # Load aliases and shortcuts if existent.
 source "${XDG_CONFIG_HOME:-$HOME/.config}/shell/aliasrc" 2>/dev/null
 source "${XDG_CONFIG_HOME:-$HOME/.config}/zsh/aliasrc" 2>/dev/null
+source "${XDG_CONFIG_HOME:-$HOME/.config}/zsh/h4midi.zsh" 2>/dev/null # laptops only
 source "${XDG_CONFIG_HOME:-$HOME/.config}/shell/functionrc" 2>/dev/null
 typeset -gx lbal
 

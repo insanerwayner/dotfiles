@@ -7,4 +7,7 @@
 .config/systemd/user/mailsync.*
 .local/bin/backtask
 {{ end }}
+{{ if ne .chassisType "laptop" }}
+.config/zsh/h4midi.zsh
+{{ end }}
 README.md

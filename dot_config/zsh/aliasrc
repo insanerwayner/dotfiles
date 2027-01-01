@@ -3,7 +3,7 @@ alias -s {md,conf,json,ledger}='vim --'
 
 lbal() {
     # Default parameters
-    local default_args=(Assets not:Assets:HomeEscrow Liabilities:Credit not:weight --drop 1)
+    local default_args=(Assets not:Assets:HomeEscrow Liabilities:Credit Liabilities:Payables not:weight --drop 1)
     local width=$(tput cols)  # Get the current terminal width
 
     # Run the command with default arguments and any additional arguments
@@ -62,51 +62,3 @@ bblg() {
     echo "$results" | ack "$query""$1"
     #echo "$query"
 }
-
-# Switch H4MIDI-WC presets using Program Change on MIDI channel 16.
-h4midi() (
-    emulate -L zsh
-    local preset=${1:-toggle} label program ports port lock_fd
-    local state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/h4midi
-    local state_file=$state_dir/last-sent-preset
-
-    if (( $# > 1 )) || [[ $preset != (board|edit|toggle) ]]; then
-        print -u2 'Usage: h4midi [board|edit|toggle]'
-        return 2
-    fi
-
-    umask 077
-    mkdir -p -- "$state_dir" || return
-    exec {lock_fd}> "$state_dir/lock" || return
-    flock "$lock_fd" || return
-
-    if [[ $preset == toggle ]]; then
-        if [[ -r $state_file ]]; then
-            preset=$(< "$state_file")
-        fi
-        case $preset in
-            board) preset=edit ;;
-            edit) preset=board ;;
-            *) print -u2 'Start with h4midi board or h4midi edit.'; return 2 ;;
-        esac
-    fi
-
-    case $preset in
-        board) program=00; label=Pedalboard ;;
-        edit) program=01; label='Laptop Edit' ;;
-    esac
-
-    ports=$(command amidi -l) || return
-    port=$(awk '$3 == "H4MIDI-WC" && $4 == "Port" && $5 == "1" {print $2}' <<< "$ports")
-    if [[ -z $port || $port == *$'\n'* ]]; then
-        print -u2 'Expected one H4MIDI-WC Port 1 in amidi -l.'
-        return 1
-    fi
-
-    command amidi -p "$port" -S "CF $program" || return
-    if ! print -r -- "$preset" > "$state_file.next" || ! mv -f -- "$state_file.next" "$state_file"; then
-        print -u2 "Sent $label, but could not save the toggle state."
-        return 1
-    fi
-    print -r -- "Sent H4MIDI-WC preset selection for $label."
-)
