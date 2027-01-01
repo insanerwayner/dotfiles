@@ -44,6 +44,7 @@ Description:
       (inverting the sign for virtual accounts).
     - Opening transactions: Reintroduce those balances at the start of
       the following year, keeping the sign for virtual accounts.
+  Assets:Weight is left out, because weight.ledger carries on across years.
 
 Examples:
   # Use \$LEDGER_FILE environment variable for ledger, close the default prior year:
@@ -161,6 +162,9 @@ done
 #------------------------------------------------------------------------------
 
 LEDGER_FILE="$USER_LEDGER_FILE"
+
+# Accounts whose journal carries on across years, so they must not be closed.
+EXCLUDE="not:^Assets:Weight"
 OPENING_YEAR=$(( CLOSING_YEAR + 1 ))
 LAST_DAY="${CLOSING_YEAR}-12-31"
 FIRST_DAY="${OPENING_YEAR}-01-01"
@@ -176,7 +180,7 @@ OPEN_REAL_TEMP="$(mktemp)"
 #------------------------------------------------------------------------------
 
 if [[ "$MODE" == "close" || "$MODE" == "open" || "$MODE" == "both" ]]; then
-  hledger bal -f "$LEDGER_FILE" real:0 -p "$CLOSING_YEAR" --auto --no-total -O csv > "$BAL_CSV_TEMP"
+  hledger bal -f "$LEDGER_FILE" real:0 "$EXCLUDE" -p "$CLOSING_YEAR" --auto --no-total -O csv > "$BAL_CSV_TEMP"
 fi
 
 #------------------------------------------------------------------------------
@@ -234,7 +238,7 @@ generate_real_closures() {
   local output_file="$4"
 
   hledger close -f "$ledger_file" \
-    --close real:1 \
+    --close real:1 "$EXCLUDE" \
     --close-desc="closing real balances" \
     --today="$date" \
     -p "$year" \
@@ -248,7 +252,7 @@ generate_real_openings() {
   local output_file="$4"
 
   hledger close -f "$ledger_file" \
-    --open real:1 \
+    --open real:1 "$EXCLUDE" \
     --open-desc="opening real balances" \
     --today="$date" \
     -p "$year" \
