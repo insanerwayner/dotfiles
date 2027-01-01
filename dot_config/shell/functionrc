@@ -98,3 +98,24 @@ lgrep()
     fi
     }
 
+borg-find() (
+    if (( $# != 1 )); then
+        printf 'Usage: borg-find REPOSITORY FILENAME_FRAGMENT\n' >&2
+        exit 2
+    fi
+
+    local repo='/mnt/backup/backup-waynemini-wayne'
+    local fragment=$1
+    local archive
+
+    trap '
+        printf "\nBorg search interrupted.\n" >&2
+        exit 130
+    ' INT TERM
+
+    while IFS= read -r archive; do
+        borg list --short "$repo::$archive" |
+            grep -iF -- "$fragment" |
+            sed "s|^|$archive: |"
+    done < <(borg list --short "$repo")
+)
