@@ -1,0 +1,90 @@
+# Wayne Desert Quilt Taskwarrior Theme
+# Adapted from your Alacritty palette:
+# background #2B3437
+# foreground #F2EBDF
+# coral      #D68F7F
+# sage       #8FAF9C
+# mustard    #C7A85E
+# blue       #6F95A3
+# rose       #C49AA6
+# cyan       #78AEB5
+
+# Keep semantic precedence, but make urgency/overdue visibly distinct.
+rule.precedence.color=deleted,completed,active,keyword.,tag.WAITING,tag.,project.,due.today,overdue,scheduled,due,blocked,blocking,recurring,tagged,uda.
+
+# General alternating color for all tasks in lists
+color.alternate=rgb542 on gray2
+
+# Core task states
+color.overdue=rgb000 on rgb421
+color.due.today=rgb000 on rgb441
+color.due=rgb000 on rgb431
+color.active=rgb000 on rgb242
+color.tag.WAITING=rgb243
+color.completed=rgb000 on rgb333
+color.deleted=rgb333 on rgb423
+
+# Priority levels
+color.priority.H=bold rgb555 on rgb421
+color.priority.M=rgb000 on rgb441
+color.priority.L=rgb542
+
+# Labels / headers / diagnostics
+color.label=rgb542
+color.header=bold rgb542
+color.debug=rgb542 on gray3
+color.error=bold rgb555 on rgb421
+color.warning=rgb000 on rgb441
+color.urgency=bold rgb555 on rgb421
+
+# -------------------------------------------------------------------
+# Report: Calendar
+# -------------------------------------------------------------------
+color.calendar.due=rgb000 on rgb431
+color.calendar.due.today=rgb000 on rgb441
+color.calendar.holiday=rgb555 on rgb313
+color.calendar.overdue=rgb555 on rgb421
+color.calendar.scheduled=rgb013 on color15
+color.calendar.today=underline rgb000 on rgb242
+color.calendar.weekend=rgb542 on gray3
+color.calendar.weeknumber=rgb333
+
+# -------------------------------------------------------------------
+# Report: Burndown
+# -------------------------------------------------------------------
+color.burndown.pending=rgb542 on gray3
+color.burndown.started=rgb000 on rgb242
+color.burndown.done=rgb555 on rgb232
+
+# -------------------------------------------------------------------
+# Report: History
+# -------------------------------------------------------------------
+color.history.add=rgb000 on rgb441
+color.history.delete=rgb333 on rgb423
+color.history.done=rgb000 on rgb242
+
+# -------------------------------------------------------------------
+# Report: Summary
+# -------------------------------------------------------------------
+color.summary.bar=rgb555 on rgb242
+color.summary.background=rgb542 on gray2
+
+# -------------------------------------------------------------------
+# Optional semantic extensions for the items shown in task colors legend
+# Uncomment if you want them explicitly pinned instead of inheriting/defaulting.
+# -------------------------------------------------------------------
+# color.blocked=white on color8
+# color.blocking=black on color15
+# color.recurring=rgb013
+# color.scheduled=rgb013 on rgb233
+# color.sync.added=color2
+# color.sync.changed=color11
+# color.sync.rejected=color9
+# color.tag.next=rgb440
+# color.tagged=rgb031
+# color.uda.priority.H=color255
+# color.uda.priority.M=color250
+# color.uda.priority.L=color245
+# color.undo.after=color2
+# color.undo.before=color1
+# color.until=
