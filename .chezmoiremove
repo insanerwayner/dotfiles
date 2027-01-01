@@ -3,3 +3,4 @@
 .local/bin/hledger-commit
 .local/bin/reconcile
 .local/bin/back2cloud
+.config/tuir
