@@ -1,0 +1,8 @@
+[Unit]
+Description=neomutt mailsync
+
+[Service]
+ExecStart=/usr/local/bin/mailsync -q
+
+[Install]
+WantedBy=default.target

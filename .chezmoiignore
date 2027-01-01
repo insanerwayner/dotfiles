@@ -4,6 +4,7 @@
 .config/notmuch
 .config/mbsync
 .config/systemd/user/taskback.*
+.config/systemd/user/mailsync.*
 .local/bin/backtask
 {{ end }}
 README.md

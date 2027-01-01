@@ -1,0 +1,4 @@
+#!/bin/bash
+# Next line stolen from Luke Smith's mailbox statusbar script but added Junk Email folder
+count="$(find "${XDG_DATA_HOME:-$HOME/.local/share}"/mail/*/*/new/ -type f | grep -v outlook-archive | wc -l 2>/dev/null)"
+[ "$count" -gt 0 ] && echo "$count"
