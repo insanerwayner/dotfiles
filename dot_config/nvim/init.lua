@@ -167,7 +167,7 @@ if treesitter_ready and vim.fn.isdirectory(treesitter_root) == 1 then
     treesitter.setup({ install_dir = treesitter_root })
     treesitter.install(treesitter_languages)
     vim.api.nvim_create_autocmd('FileType', {
-      pattern = treesitter_languages,
+      pattern = vim.list_extend({ 'sh', 'ps1' }, treesitter_languages),
       callback = function()
         pcall(vim.treesitter.start)
       end,
