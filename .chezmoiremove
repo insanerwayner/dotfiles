@@ -1,2 +1,5 @@
 .local/bin/hledger-cleartrans2
 .local/bin/hledger-cleartrans3
+.local/bin/hledger-commit
+.local/bin/reconcile
+.local/bin/back2cloud
